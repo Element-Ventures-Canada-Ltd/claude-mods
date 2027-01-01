@@ -1,0 +1,42 @@
+# Handling: Unclassified — public
+#
+# merge-gate: the check the organization ruleset requires before a merge.
+# It looks for committed secrets and for JSON files that do not parse.
+# It never turns on auto-merge: the owner merges by hand.
+
+name: merge-gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  merge-gate:
+    name: merge-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Scan for committed secrets
+        run: |
+          set +e
+          grep -rIlE --exclude-dir=.git \
+            -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' \
+            -e 'AKIA[0-9A-Z]{16}' \
+            -e 'gh[pousr]_[A-Za-z0-9]{36}' \
+            -e 'github_pat_[A-Za-z0-9_]{40}' \
+            -e 'sk-ant-[A-Za-z0-9_-]{20}' .
+          code=$?
+          # grep: 0 = found, 1 = nothing found, anything else = the scan broke.
+          if [ "$code" -eq 1 ]; then exit 0; fi
+          echo "::error::Possible secret committed, or the scan could not run." >&2
+          exit 1
+      - name: JSON files parse
+        run: |
+          find . -name '*.json' -not -path './.git/*' -print0 |
+            xargs -0 -r -n1 python3 -m json.tool > /dev/null
